@@ -655,6 +655,54 @@ def normalize_document_ids(document_ids: Iterable[int | str] | None) -> set[str]
     return {str(document_id) for document_id in document_ids}
 
 
+def permitted_documents_filter(store, permitted_ids: set[int]):
+    """Prefer a short exclusion list over a large, expensive inclusion list.
+
+    Callers must also check retrieved IDs against permitted_ids in case a new
+    document is indexed between reading the exclusion list and retrieval.
+    """
+    denied_ids = store.indexed_document_ids() - permitted_ids
+    if len(permitted_ids) <= len(denied_ids):
+        return document_id_filters(str(pk) for pk in permitted_ids)
+    return exclude_document_ids_filter(str(pk) for pk in denied_ids)
+
+
+def semantic_search(
+    query: str,
+    permitted_ids: set[int],
+    config: AIConfig,
+) -> dict[int, float]:
+    """Rank distinct documents by their best passage in the nearest 100 chunks."""
+    if not permitted_ids:
+        return {}
+
+    from llama_index.core.retrievers import VectorIndexRetriever
+
+    with read_store() as store:
+        if (
+            not store.table_exists()
+            or store.has_pending_migration()
+            or store.config_mismatch(get_configured_model_name(config))
+        ):
+            msg = "Embedding index is not ready"
+            raise RuntimeError(msg)
+
+        retriever = VectorIndexRetriever(
+            index=load_or_build_index(config, store),
+            similarity_top_k=100,
+            filters=permitted_documents_filter(store, permitted_ids),
+        )
+        with db_connection_released():
+            nodes = retriever.retrieve(query)
+
+    scores: dict[int, float] = {}
+    for node in nodes:
+        pk = int(node.metadata["document_id"])
+        if pk in permitted_ids:
+            scores.setdefault(pk, node.get_score())
+    return scores
+
+
 def retrieve_similar_nodes(
     document: Document,
     top_k: int = 5,

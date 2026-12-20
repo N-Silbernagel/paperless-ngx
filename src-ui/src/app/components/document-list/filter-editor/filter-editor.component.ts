@@ -74,6 +74,7 @@ import {
   FILTER_OWNER_ANY,
   FILTER_OWNER_DOES_NOT_INCLUDE,
   FILTER_OWNER_ISNULL,
+  FILTER_SEMANTIC_QUERY,
   FILTER_SHARED_BY_USER,
   FILTER_SIMPLE_TEXT,
   FILTER_SIMPLE_TITLE,
@@ -83,6 +84,7 @@ import {
   NEGATIVE_NULL_FILTER_VALUE,
 } from 'src/app/data/filter-rule-type'
 import { SelectionData, SelectionDataItem } from 'src/app/data/results'
+import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import {
   PermissionAction,
   PermissionType,
@@ -95,6 +97,7 @@ import { DocumentService } from 'src/app/services/rest/document.service'
 import { SearchService } from 'src/app/services/rest/search.service'
 import { StoragePathService } from 'src/app/services/rest/storage-path.service'
 import { TagService } from 'src/app/services/rest/tag.service'
+import { SettingsService } from 'src/app/services/settings.service'
 import {
   CustomFieldQueryAtom,
   CustomFieldQueryExpression,
@@ -127,6 +130,7 @@ const TEXT_FILTER_TARGET_TITLE = 'title'
 const TEXT_FILTER_TARGET_TITLE_CONTENT = 'title-content'
 const TEXT_FILTER_TARGET_ASN = 'asn'
 const TEXT_FILTER_TARGET_FULLTEXT_QUERY = 'fulltext-query'
+const TEXT_FILTER_TARGET_SEMANTIC = 'semantic'
 const TEXT_FILTER_TARGET_FULLTEXT_MORELIKE = 'fulltext-morelike'
 const TEXT_FILTER_TARGET_CUSTOM_FIELDS = 'custom-fields'
 const TEXT_FILTER_TARGET_MIME_TYPE = 'mime-type'
@@ -212,6 +216,11 @@ const DEFAULT_TEXT_FILTER_TARGET_OPTIONS = [
   },
 ]
 
+const SEMANTIC_SEARCH_OPTION = {
+  id: TEXT_FILTER_TARGET_SEMANTIC,
+  name: $localize`Semantic search`,
+}
+
 const DEPRECATED_CUSTOM_FIELDS_TEXT_FILTER_TARGET_OPTION = {
   // Kept only so legacy saved views can render and be edited away from, remove me eventually
   id: TEXT_FILTER_TARGET_CUSTOM_FIELDS,
@@ -286,6 +295,9 @@ export class FilterEditorComponent
   permissionsService = inject(PermissionsService)
   private customFieldService = inject(CustomFieldsService)
   private searchService = inject(SearchService)
+  private readonly semanticSearchEnabled = inject(
+    SettingsService
+  ).getSignal<boolean>(SETTINGS_KEYS.SEMANTIC_SEARCH_ENABLED)
 
   generateFilterName() {
     if (this.filterRules.length == 1) {
@@ -354,6 +366,9 @@ export class FilterEditorComponent
         case FILTER_SIMPLE_TEXT:
           return $localize`Title & content: ${rule.value}`
 
+        case FILTER_SEMANTIC_QUERY:
+          return $localize`Semantic search: ${rule.value}`
+
         case FILTER_ASN:
           return $localize`ASN: ${rule.value}`
 
@@ -391,6 +406,12 @@ export class FilterEditorComponent
 
   get textFilterTargets() {
     let targets = DEFAULT_TEXT_FILTER_TARGET_OPTIONS
+    if (
+      this.semanticSearchEnabled() ||
+      this.textFilterTarget === TEXT_FILTER_TARGET_SEMANTIC
+    ) {
+      targets = targets.concat([SEMANTIC_SEARCH_OPTION])
+    }
     if (this.textFilterTarget == TEXT_FILTER_TARGET_FULLTEXT_MORELIKE) {
       targets = targets.concat([TEXT_FILTER_TARGET_MORELIKE_OPTION])
     }
@@ -515,6 +536,10 @@ export class FilterEditorComponent
             rule.value == 'false' || rule.value == '0'
               ? TEXT_FILTER_MODIFIER_DOES_NOT_HAVE_DUPLICATES
               : TEXT_FILTER_MODIFIER_HAS_DUPLICATES
+          break
+        case FILTER_SEMANTIC_QUERY:
+          this._textFilter = rule.value
+          this.textFilterTarget = TEXT_FILTER_TARGET_SEMANTIC
           break
         case FILTER_FULLTEXT_QUERY:
           let allQueryArgs = rule.value.split(',')
@@ -909,6 +934,15 @@ export class FilterEditorComponent
       })
     }
     if (
+      this._textFilter?.trim() &&
+      this.textFilterTarget === TEXT_FILTER_TARGET_SEMANTIC
+    ) {
+      filterRules.push({
+        rule_type: FILTER_SEMANTIC_QUERY,
+        value: this._textFilter.trim(),
+      })
+    }
+    if (
       this._moreLikeId &&
       this.textFilterTarget == TEXT_FILTER_TARGET_FULLTEXT_MORELIKE
     ) {
@@ -1293,7 +1327,9 @@ export class FilterEditorComponent
       .subscribe(() =>
         this.updateTextFilter(
           this._textFilter, // use the current value, not the debounced (possibly stale) one
-          this.textFilterTarget !== TEXT_FILTER_TARGET_FULLTEXT_QUERY
+          this.textFilterTarget !== TEXT_FILTER_TARGET_FULLTEXT_QUERY &&
+            (this.textFilterTarget !== TEXT_FILTER_TARGET_SEMANTIC ||
+              !this._textFilter)
         )
       )
 

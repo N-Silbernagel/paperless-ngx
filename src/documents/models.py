@@ -834,6 +834,7 @@ class SavedViewFilterRule(models.Model):
         (48, _("simple title search")),
         (49, _("simple text search")),
         (50, _("has duplicates")),
+        (51, _("semantic search")),
     ]
 
     saved_view = models.ForeignKey(

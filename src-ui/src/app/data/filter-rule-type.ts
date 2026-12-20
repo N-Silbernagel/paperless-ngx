@@ -50,6 +50,7 @@ export const FILTER_TITLE_CONTENT = 19 // Deprecated in favor of Tantivy-backed 
 export const FILTER_SIMPLE_TITLE = 48
 export const FILTER_SIMPLE_TEXT = 49
 export const FILTER_HAS_DUPLICATES = 50
+export const FILTER_SEMANTIC_QUERY = 51
 export const FILTER_FULLTEXT_QUERY = 20
 export const FILTER_FULLTEXT_MORELIKE = 21
 
@@ -301,6 +302,12 @@ export const FILTER_RULE_TYPES: FilterRuleType[] = [
   {
     id: FILTER_FULLTEXT_QUERY,
     filtervar: 'query',
+    datatype: 'string',
+    multi: false,
+  },
+  {
+    id: FILTER_SEMANTIC_QUERY,
+    filtervar: 'semantic_query',
     datatype: 'string',
     multi: false,
   },

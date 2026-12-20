@@ -19,6 +19,7 @@ import { FilterRule } from '../data/filter-rule'
 import {
   FILTER_HAS_TAGS_ALL,
   FILTER_HAS_TAGS_ANY,
+  FILTER_SEMANTIC_QUERY,
 } from '../data/filter-rule-type'
 import { SavedView } from '../data/saved-view'
 import { DOCUMENT_LIST_SERVICE } from '../data/storage-keys'
@@ -346,6 +347,17 @@ describe('DocumentListViewService', () => {
         value: tags__id__all,
       },
     ])
+    req.flush(full_results)
+  })
+
+  it('starts semantic searches in descending relevance order', () => {
+    documentListViewService.setFilterRules([
+      { rule_type: FILTER_SEMANTIC_QUERY, value: 'proof of residence' },
+    ])
+    const req = httpTestingController.expectOne(
+      (request) => request.params.get('semantic_query') === 'proof of residence'
+    )
+    expect(req.request.params.get('ordering')).toBe('-score')
     req.flush(full_results)
   })
 

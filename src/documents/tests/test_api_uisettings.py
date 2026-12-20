@@ -60,6 +60,7 @@ class TestApiUiSettings(DirectoriesMixin, APITestCase):
                 },
                 "email_enabled": False,
                 "ai_enabled": False,
+                "semantic_search_enabled": False,
                 "remote_ocr": {
                     "configured": False,
                     "mode": "always",

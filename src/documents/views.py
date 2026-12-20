@@ -87,6 +87,7 @@ from rest_framework import parsers
 from rest_framework import serializers
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.exceptions import NotFound
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.exceptions import ValidationError
@@ -301,8 +302,18 @@ logger = logging.getLogger("paperless.api")
 # degrades on SQLite with thousands of parameters.  PostgreSQL handles large IN
 # clauses efficiently, so this threshold mainly protects SQLite users.
 _TANTIVY_INTERSECT_THRESHOLD = 5_000
-_TANTIVY_SEARCH_PARAM_NAMES = ("text", "title_search", "query", "more_like_id")
-_TANTIVY_COMBINABLE_SEARCH_PARAMS = ({"text", "query"}, {"title_search", "query"})
+_SEARCH_PARAM_NAMES = (
+    "text",
+    "title_search",
+    "query",
+    "more_like_id",
+    "semantic_query",
+)
+_COMBINABLE_SEARCH_PARAMS = (
+    {"text", "query"},
+    {"title_search", "query"},
+    {"semantic_query", "query"},
+)
 
 # whoosh-compat's fieldname tagger (used only for SearchMode.QUERY, via the
 # whoosh grammar in parse_user_query) is O(n^2) in plain word characters:
@@ -322,9 +333,17 @@ _TANTIVY_COMBINABLE_SEARCH_PARAMS = ({"text", "query"}, {"title_search", "query"
 _MAX_QUERY_LENGTH: Final[int] = 4096
 
 
-def _validate_tantivy_search_params(active: list[str]) -> None:
+def _validate_search_params(active: list[str]) -> None:
     # may also have a filter query alongside a simple search e.g. relative dates
-    if len(active) > 1 and set(active) not in _TANTIVY_COMBINABLE_SEARCH_PARAMS:
+    if len(active) > 1 and set(active) not in _COMBINABLE_SEARCH_PARAMS:
+        if "semantic_query" in active:
+            raise ValidationError(
+                {
+                    "semantic_query": [
+                        _("Semantic search can only be combined with a query filter."),
+                    ],
+                },
+            )
         raise ValidationError(
             {
                 "detail": _(
@@ -356,6 +375,48 @@ def _get_tantivy_query_and_mode(params):
         if value is not None and len(value) > _MAX_QUERY_LENGTH:
             raise QueryTooLongError(len(value), _MAX_QUERY_LENGTH)
     return raw, mode, filter_query
+
+
+class SemanticSearchUnavailable(APIException):
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_code = "semantic_search_unavailable"
+
+
+def _semantic_scores(
+    params,
+    documents: QuerySet[Document],
+    user: User | None,
+) -> dict[int, float]:
+    from paperless_ai.indexing import semantic_search
+
+    query = params["semantic_query"]
+    if (
+        not isinstance(query, str)
+        or not query.strip()
+        or len(query) > _MAX_QUERY_LENGTH
+    ):
+        raise ValidationError({"semantic_query": [_("Invalid semantic search query.")]})
+    config = AIConfig()
+    if not config.llm_index_enabled:
+        raise ValidationError({"semantic_query": [_("Semantic search is disabled.")]})
+
+    permitted_ids = set(documents.order_by().values_list("pk", flat=True))
+    if "query" in params:
+        # Relative date filters in the UI are expressed as advanced queries.
+        from documents.search import get_backend
+
+        text, mode, _filter = _get_tantivy_query_and_mode(params)
+        permitted_ids.intersection_update(
+            get_backend().search_ids(text, user=user, search_mode=mode),
+        )
+    try:
+        return semantic_search(query.strip(), permitted_ids, config)
+    except Exception as exc:
+        # Never turn an unavailable index into an unfiltered bulk selection.
+        logger.warning("Semantic search failed (%s)", type(exc).__name__)
+        raise SemanticSearchUnavailable(
+            {"semantic_query": [_("Check the embedding backend and document index.")]},
+        ) from exc
 
 
 def _get_more_like_id(query_params: dict[str, Any], user: User | None) -> int:
@@ -2616,6 +2677,12 @@ class ChatStreamingView(GenericAPIView[Any]):
                 description="Simple Tantivy-backed text search query string",
             ),
             OpenApiParameter(
+                name="semantic_query",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Find documents by meaning using the configured embedding index.",
+            ),
+            OpenApiParameter(
                 name="title_search",
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
@@ -2667,11 +2734,7 @@ class UnifiedSearchViewSet(DocumentViewSet):
 
     def _get_active_search_params(self, request: Request | None = None) -> list[str]:
         request = request or self.request
-        return [
-            param
-            for param in _TANTIVY_SEARCH_PARAM_NAMES
-            if param in request.query_params
-        ]
+        return [param for param in _SEARCH_PARAM_NAMES if param in request.query_params]
 
     def _is_search_request(self):
         return bool(self._get_active_search_params())
@@ -2689,7 +2752,7 @@ class UnifiedSearchViewSet(DocumentViewSet):
 
         def parse_search_params() -> SearchParams:
             """Extract query string, search mode, and ordering from request."""
-            _validate_tantivy_search_params(
+            _validate_search_params(
                 self._get_active_search_params(request),
             )
 
@@ -2794,25 +2857,19 @@ class UnifiedSearchViewSet(DocumentViewSet):
                 page_offset=page_offset,
             )
 
-        def run_more_like_this(
-            backend: TantivyBackend,
-            user: User | None,
-            filtered_qs: QuerySet[Document],
+        def ranked_page(
+            ordered_ids: list[int],
+            scores: dict[int, float],
         ) -> SearchResultPage:
-            """Handle more_like_id search: permission check, IDs, stub hits."""
-            more_like_doc_id = _get_more_like_id(request.query_params, user)
-
-            all_ids = backend.more_like_this_ids(more_like_doc_id, user=user)
-            ordered_ids = intersect_and_order(
-                all_ids,
-                filtered_qs,
-                use_tantivy_sort=True,
-            )
-
             page_offset = (page_num - 1) * page_size
             page_ids = ordered_ids[page_offset : page_offset + page_size]
             page_hits = [
-                SearchHit(id=doc_id, score=0.0, rank=rank, highlights={})
+                SearchHit(
+                    id=doc_id,
+                    score=scores.get(doc_id, 0.0),
+                    rank=rank,
+                    highlights={},
+                )
                 for rank, doc_id in enumerate(page_ids, start=page_offset + 1)
             ]
             return SearchResultPage(
@@ -2826,14 +2883,29 @@ class UnifiedSearchViewSet(DocumentViewSet):
                 parse_search_params()
             )
 
-            backend = get_backend()
             filtered_qs = self.filter_queryset(self.get_queryset())
             user = None if request.user.is_superuser else request.user
 
-            if "more_like_id" in request.query_params:
-                result = run_more_like_this(backend, user, filtered_qs)
+            if "semantic_query" in request.query_params:
+                scores = _semantic_scores(request.query_params, filtered_qs, user)
+                ordered_ids = intersect_and_order(
+                    list(scores),
+                    filtered_qs,
+                    use_tantivy_sort=sort_field_name in (None, "score"),
+                )
+                if sort_field_name == "score" and not sort_reverse:
+                    ordered_ids.reverse()
+                result = ranked_page(ordered_ids, scores)
+            elif "more_like_id" in request.query_params:
+                seed = _get_more_like_id(request.query_params, user)
+                ordered_ids = intersect_and_order(
+                    get_backend().more_like_this_ids(seed, user=user),
+                    filtered_qs,
+                    use_tantivy_sort=True,
+                )
+                result = ranked_page(ordered_ids, {})
             else:
-                result = run_text_search(backend, user, filtered_qs)
+                result = run_text_search(get_backend(), user, filtered_qs)
 
             rl = TantivyRelevanceList(
                 result.ordered_ids,
@@ -2992,25 +3064,26 @@ class DocumentSelectionMixin:
         *,
         user: User,
         filters: dict[str, Any],
+        documents: QuerySet[Document],
     ) -> list[int] | None:
         search_filters = [
-            filter_name
-            for filter_name in _TANTIVY_SEARCH_PARAM_NAMES
-            if filter_name in filters
+            filter_name for filter_name in _SEARCH_PARAM_NAMES if filter_name in filters
         ]
         if not search_filters:
             return None
-        _validate_tantivy_search_params(search_filters)
+        _validate_search_params(search_filters)
 
         from documents.search import SearchQueryError
         from documents.search import get_backend
         from documents.search import search_query_error_messages
 
         filter_name = search_filters[0]
-        backend = get_backend()
         search_user = None if user.is_superuser else user
 
         try:
+            if "semantic_query" in filters:
+                return list(_semantic_scores(filters, documents, search_user))
+            backend = get_backend()
             if filter_name == "more_like_id":
                 more_like_doc_id = _get_more_like_id(filters, user)
 
@@ -3051,7 +3124,7 @@ class DocumentSelectionMixin:
         orm_filters = {
             key: value
             for key, value in filters.items()
-            if key not in _TANTIVY_SEARCH_PARAM_NAMES
+            if key not in _SEARCH_PARAM_NAMES
         }
         # Operations are addressed to roots, a caller that wants
         # to act on a specific version passes its id explicitly instead
@@ -3069,10 +3142,11 @@ class DocumentSelectionMixin:
         if not filterset.is_valid():
             raise translate_validation(filterset.errors)
         filtered_documents = filterset.qs.distinct()
-        # tantivy-filtered docs (if search params provided)
+        # Apply the same search scope as the document list.
         search_filtered_ids = self._get_search_document_ids(
             user=user,
             filters=filters,
+            documents=filtered_documents,
         )
         if search_filtered_ids is not None:
             filtered_documents = filtered_documents.filter(pk__in=search_filtered_ids)
@@ -4359,6 +4433,7 @@ class UiSettingsView(GenericAPIView[Any]):
         ai_config = AIConfig()
 
         ui_settings["ai_enabled"] = ai_config.ai_enabled
+        ui_settings["semantic_search_enabled"] = ai_config.llm_index_enabled
 
         user_resp = {
             "id": user.id,

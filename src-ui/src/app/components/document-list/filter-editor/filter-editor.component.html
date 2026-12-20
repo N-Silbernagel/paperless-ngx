@@ -17,12 +17,18 @@
             }
           </select>
         }
+        @if (textFilterTarget === 'semantic') {
+          <button class="btn btn-outline-primary" (click)="updateTextFilter(textFilter)" [disabled]="!textFilter?.trim()" aria-label="Search" i18n-aria-label>
+            <pngx-bs-icon name="search"></pngx-bs-icon>
+          </button>
+        }
         @if (_textFilter) {
           <button class="btn btn-link btn-sm px-2 position-absolute top-0 end-0 z-10" (click)="resetTextField()" aria-label="Clear search" i18n-aria-label>
             <pngx-bs-icon width="1em" height="1em" name="x"></pngx-bs-icon>
           </button>
         }
         <input #textFilterInput class="form-control form-control-sm" type="text"
+        [attr.enterkeyhint]="textFilterTarget === 'semantic' ? 'search' : null"
         [disabled]="textFilterInputDisabled"
         [(ngModel)]="textFilter"
         (keydown)="textFilterKeydown($event)"

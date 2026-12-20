@@ -8,6 +8,7 @@ import {
   Document,
 } from '../data/document'
 import { FilterRule } from '../data/filter-rule'
+import { FILTER_SEMANTIC_QUERY } from '../data/filter-rule-type'
 import { DocumentResults, SelectionData } from '../data/results'
 import { SavedView } from '../data/saved-view'
 import { DOCUMENT_LIST_SERVICE } from '../data/storage-keys'
@@ -438,6 +439,16 @@ export class DocumentListViewService {
   }
 
   setFilterRules(filterRules: FilterRule[], resetPage: boolean = false) {
+    const semanticQuery = filterRules.find(
+      (rule) => rule.rule_type === FILTER_SEMANTIC_QUERY
+    )
+    const previousQuery = this.filterRules.find(
+      (rule) => rule.rule_type === FILTER_SEMANTIC_QUERY
+    )
+    if (semanticQuery && !previousQuery) {
+      this.activeListViewState.sortField = 'score'
+      this.activeListViewState.sortReverse = true
+    }
     if (
       !isFullTextFilterRule(filterRules) &&
       this.activeListViewState.sortField == 'score'
@@ -445,7 +456,7 @@ export class DocumentListViewService {
       this.activeListViewState.sortField = 'created'
     }
     this.activeListViewState.filterRules = filterRules
-    if (resetPage) {
+    if (resetPage || semanticQuery?.value !== previousQuery?.value) {
       this.activeListViewState.currentPage = 1
     }
     this.markChanged()

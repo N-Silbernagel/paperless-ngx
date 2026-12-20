@@ -13,10 +13,10 @@ from documents.models import Document
 from paperless.config import AIConfig
 from paperless_ai.client import AIClient
 from paperless_ai.db import db_connection_released
-from paperless_ai.indexing import document_id_filters
 from paperless_ai.indexing import exclude_document_ids_filter
 from paperless_ai.indexing import get_rag_prompt_helper
 from paperless_ai.indexing import load_or_build_index
+from paperless_ai.indexing import permitted_documents_filter
 from paperless_ai.indexing import read_store
 from paperless_ai.prompts.context import ChatQaPromptContext
 from paperless_ai.prompts.context import ChatRefinePromptContext
@@ -54,16 +54,6 @@ def _build_document_reference(
         "id": document.pk,
         "title": title or document.title or document.filename,
     }
-
-
-def _permitted_documents_filter(store, permitted_ids: set[int]):
-    """Scope retrieval to ``permitted_ids`` using whichever of an inclusion or
-    exclusion list is shorter, since a long inclusion list is much slower for
-    the vector store than a long exclusion list."""
-    denied_ids = store.indexed_document_ids() - permitted_ids
-    if len(permitted_ids) <= len(denied_ids):
-        return document_id_filters(str(pk) for pk in permitted_ids)
-    return exclude_document_ids_filter(str(pk) for pk in denied_ids)
 
 
 def _get_document_references(
@@ -270,7 +260,7 @@ def _prepare_chat(
     # swap cannot replace the database file while this connection is open.
     with read_store() as store:
         if permitted_ids is not None:
-            filters = _permitted_documents_filter(store, permitted_ids)
+            filters = permitted_documents_filter(store, permitted_ids)
         index = load_or_build_index(config, store)
         retriever = VectorIndexRetriever(
             index=index,

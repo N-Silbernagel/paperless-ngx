@@ -2,6 +2,7 @@ import { FilterRule } from '../data/filter-rule'
 import {
   FILTER_FULLTEXT_MORELIKE,
   FILTER_FULLTEXT_QUERY,
+  FILTER_SEMANTIC_QUERY,
 } from '../data/filter-rule-type'
 
 export function cloneFilterRules(filterRules: FilterRule[]): FilterRule[] {
@@ -21,6 +22,7 @@ export function isFullTextFilterRule(filterRules: FilterRule[]): boolean {
     filterRules.find(
       (r) =>
         r.rule_type == FILTER_FULLTEXT_QUERY ||
+        r.rule_type == FILTER_SEMANTIC_QUERY ||
         r.rule_type == FILTER_FULLTEXT_MORELIKE
     ) != null
   )

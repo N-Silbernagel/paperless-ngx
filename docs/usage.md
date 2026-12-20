@@ -1054,6 +1054,22 @@ typed in the search bar. A few things to know about how matching works:
 - **Separator-agnostic**: punctuation and separators are stripped during indexing, so
   searching a partial number like `1312` finds documents containing `A-1312/B`.
 
+#### Semantic search
+
+When the [LLM index](advanced_usage.md#the-llm-index-rag-and-similar-documents)
+is configured, select **Semantic search** in the Documents search dropdown.
+Describe what you need and press Enter or tap the search button. For example,
+`proof of residence` can find a registration certificate even when those words
+do not appear in it. Cross-language matching depends on your embedding model.
+
+Paperless sends your query to the configured embedding backend and ranks
+documents by their closest indexed passage. It applies your filters before
+retrieving the 100 nearest passages, so you may see fewer than 100 documents.
+Results are suggestions and can include unrelated documents when there is no
+good match. Newly added documents appear after the next index update.
+
+#### Advanced search
+
 Paperless also offers advanced search syntax if you want to drill down further.
 
 #### Combining terms

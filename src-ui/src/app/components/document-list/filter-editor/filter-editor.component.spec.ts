@@ -61,6 +61,7 @@ import {
   FILTER_OWNER_ANY,
   FILTER_OWNER_DOES_NOT_INCLUDE,
   FILTER_OWNER_ISNULL,
+  FILTER_SEMANTIC_QUERY,
   FILTER_SHARED_BY_USER,
   FILTER_SIMPLE_TEXT,
   FILTER_SIMPLE_TITLE,
@@ -71,6 +72,7 @@ import {
 } from 'src/app/data/filter-rule-type'
 import { StoragePath } from 'src/app/data/storage-path'
 import { Tag } from 'src/app/data/tag'
+import { SETTINGS_KEYS } from 'src/app/data/ui-settings'
 import { User } from 'src/app/data/user'
 import { IfPermissionsDirective } from 'src/app/directives/if-permissions.directive'
 import { CustomDatePipe } from 'src/app/pipes/custom-date.pipe'
@@ -324,6 +326,33 @@ describe('FilterEditorComponent', () => {
     ]
     expect(component.textFilter).toEqual('foo')
     expect(component.textFilterTarget).toEqual('title-content') // TEXT_FILTER_TARGET_TITLE_CONTENT
+  })
+
+  it('offers semantic search when configured and restores its query', () => {
+    const option = { id: 'semantic', name: $localize`Semantic search` }
+    expect(component.textFilterTargets).not.toContainEqual(option)
+    settingsService.set(SETTINGS_KEYS.SEMANTIC_SEARCH_ENABLED, true)
+    expect(component.textFilterTargets).toContainEqual(option)
+    component.changeTextFilterTarget('semantic')
+    fixture.detectChanges()
+    const changed = jest.spyOn(component.filterRulesChange, 'next')
+    const input = component.textFilterInput.nativeElement
+    input.value = ' Proof of residence '
+    input.dispatchEvent(new Event('input'))
+    tick(400)
+    expect(changed).not.toHaveBeenCalled()
+    fixture.detectChanges()
+    fixture.nativeElement.querySelector('button[aria-label="Search"]').click()
+    const rules = [
+      { rule_type: FILTER_SEMANTIC_QUERY, value: 'Proof of residence' },
+    ]
+    expect(changed).toHaveBeenCalledWith(rules)
+    component.filterRules = rules
+    expect(component.textFilterTarget).toBe('semantic')
+    expect(component.textFilter).toBe('Proof of residence')
+    expect(component.generateFilterName()).toBe(
+      'Semantic search: Proof of residence'
+    )
   })
 
   it('should ingest legacy text filter rules for doc title + content', () => {
