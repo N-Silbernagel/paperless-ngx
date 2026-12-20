@@ -1,0 +1,70 @@
+name: Semantic search preview
+on:
+  push:
+    branches: [feature/semantic-search]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semantic-preview
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.repository == 'N-Silbernagel/paperless-ngx' && github.ref == 'refs/heads/feature/semantic-search'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.13.x"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libmagic1t64 unpaper tesseract-ocr ghostscript poppler-utils qpdf
+          uv sync --python 3.12 --group testing --frozen
+      - working-directory: src
+        run: |
+          PAPERLESS_SECRET_KEY=$(openssl rand -hex 32) ../.venv/bin/python manage.py makemigrations --check --dry-run
+          ../.venv/bin/pytest -n0 --no-cov paperless_ai/tests/test_semantic_search.py documents/tests/test_api_uisettings.py
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        with:
+          package_json_file: src-ui/package.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.x
+      - working-directory: src-ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run test --max-workers=2 --test-path-patterns='filter-editor.component.spec.ts|document-list-view.service.spec.ts'
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          tags: |
+            ghcr.io/n-silbernagel/paperless-ngx:semantic-search-${{ github.sha }}
+            ghcr.io/n-silbernagel/paperless-ngx:semantic-search
