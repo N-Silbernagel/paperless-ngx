@@ -28,6 +28,7 @@ jobs:
           uv sync --python 3.12 --group testing --frozen
       - working-directory: src
         run: |
+          mkdir -p ../consume ../media ../data
           PAPERLESS_SECRET_KEY=$(openssl rand -hex 32) ../.venv/bin/python manage.py makemigrations --check --dry-run
           ../.venv/bin/pytest -n0 --no-cov paperless_ai/tests/test_semantic_search.py documents/tests/test_api_uisettings.py
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
